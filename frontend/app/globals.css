@@ -1,26 +1,51 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-paper: #e9eced; /* the pale gray of a photo studio backdrop */
+  --color-card: #f7f8f8;
+  --color-line: #cdd3d5;
+  --color-ink: #16201d;
+  --color-soft: #55615e;
+  --color-pine: #1b4d3e;
+  --color-pine-dark: #123629;
+  --color-alert: #9c2b20;
+  --font-sans: var(--font-body);
+  --font-display: var(--font-heading);
 }
 
-@media (prefers-color-scheme: dark) {
+@layer base {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    color-scheme: light;
+  }
+  body {
+    @apply bg-paper font-sans text-ink antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-pine;
+  }
+  button:not(:disabled), select, summary {
+    cursor: pointer;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer components {
+  .btn {
+    @apply inline-flex min-h-11 items-center justify-center rounded-md border border-line bg-card px-4 font-medium transition-colors hover:border-ink disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply border-pine bg-pine text-white hover:border-pine-dark hover:bg-pine-dark;
+  }
+  .field {
+    @apply min-h-11 w-full rounded-md border border-line bg-white px-3;
+  }
+  .title {
+    @apply font-display font-semibold tracking-tight text-balance;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
 }

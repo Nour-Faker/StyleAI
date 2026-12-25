@@ -1,50 +1,73 @@
-from pydantic import BaseModel
-from typing import Optional
-from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.ai.colors import PALETTE
+from app.core.catalog import CATEGORIES, STYLE_TAGS
+from app.schemas.common import UtcDatetime
+
+CategoryName = Literal[tuple(CATEGORIES)]
+StyleTag = Literal[tuple(STYLE_TAGS)]
+ColorName = Literal[tuple(PALETTE)]
+
 
 class ColorInfo(BaseModel):
     hex: str
     name: str
     pct: float
 
-class WardrobeItemCreate(BaseModel):
-    category: str
-    subcategory: Optional[str] = None
-    colors: list[ColorInfo] = []
-    attributes: dict = {}
-    style_tags: list[str] = []
-    season: list[str] = []
-    formality_score: float = 0.5
-    warmth_score: float = 0.5
-    image_url: str
-    brand: Optional[str] = None
-    notes: Optional[str] = None
 
 class WardrobeItemUpdate(BaseModel):
-    category: Optional[str] = None
-    brand: Optional[str] = None
-    notes: Optional[str] = None
-    style_tags: Optional[list[str]] = None
-    is_active: Optional[bool] = None
+    """Corrections to an item. Fields left out are not changed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category: CategoryName | None = None
+    color: ColorName | None = None  # replaces the detected colors
+    style_tags: list[StyleTag] | None = Field(default=None, max_length=len(STYLE_TAGS))
+    brand: str | None = Field(default=None, max_length=100)
+    notes: str | None = Field(default=None, max_length=500)
+
 
 class WardrobeItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     category: str
-    subcategory: Optional[str] = None
-    colors: Optional[list] = []
-    attributes: Optional[dict] = {}
-    style_tags: Optional[list] = []
-    season: Optional[list] = []
-    formality_score: float = 0.5
-    warmth_score: float = 0.5
+    colors: list[ColorInfo]
+    style_tags: list[str]
+    season: list[str]
     image_url: str
-    brand: Optional[str] = None
-    times_worn: int = 0
-    last_worn_at: Optional[datetime] = None
-    created_at: Optional[datetime] = None
-    model_config = {"from_attributes": True}
+    brand: str | None
+    notes: str | None
+    times_worn: int
+    last_worn_at: UtcDatetime | None
+    created_at: UtcDatetime | None
+
+    @field_validator("colors", "style_tags", "season", mode="before")
+    @classmethod
+    def _none_is_empty(cls, value):
+        return value or []
+
+    @field_validator("times_worn", mode="before")
+    @classmethod
+    def _none_is_zero(cls, value):
+        return value or 0
+
 
 class WardrobeUploadResponse(BaseModel):
     item: WardrobeItemResponse
-    ai_confidence: float
-    message: str
+    confidence: float  # 0 to 1, how sure the model is about the category
+
+
+class ColorOption(BaseModel):
+    name: str
+    hex: str
+
+
+class WardrobeOptions(BaseModel):
+    """Values accepted when correcting an item."""
+
+    categories: list[str]
+    colors: list[ColorOption]
+    style_tags: list[str]

@@ -1,131 +1,93 @@
-import json
-import uuid
-import os
-from pathlib import Path
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status
-from sqlalchemy.orm import Session
+from typing import Annotated
 
-from app.db.database import get_db
-from app.db.models import WardrobeItem
-from app.schemas.wardrobe import WardrobeItemResponse, WardrobeUploadResponse, WardrobeItemUpdate
-from app.ai.clip_tagger import fashion_tagger
-from app.ai.color_extractor import extract_colors
-from app.services.qdrant_service import qdrant_service
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
+
+from app.ai.colors import PALETTE, extract_colors
+from app.ai.tagger import TaggerUnavailable, fashion_tagger
+from app.api.deps import Db, UserId
+from app.core.catalog import CATEGORIES, STYLE_TAGS
 from app.core.config import get_settings
+from app.db.models import WardrobeItem
+from app.schemas.wardrobe import (
+    ColorOption,
+    WardrobeItemResponse,
+    WardrobeItemUpdate,
+    WardrobeOptions,
+    WardrobeUploadResponse,
+)
+from app.services import wardrobe as service
+from app.services.images import InvalidImage, read_photo, save_photo
 
 router = APIRouter(prefix="/wardrobe", tags=["wardrobe"])
-settings = get_settings()
-ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 
-def get_current_user_id() -> str:
-    return "test-user"
+def find_item(item_id: str, db: Db, user_id: UserId) -> WardrobeItem:
+    item = service.get_item(db, user_id, item_id)
+    if item is None:
+        raise HTTPException(404, "Vêtement introuvable.")
+    return item
 
 
-def item_to_dict(item):
-    return {
-        "id": str(item.id),
-        "category": item.category,
-        "subcategory": item.subcategory,
-        "colors": json.loads(item.colors) if isinstance(item.colors, str) else (item.colors or []),
-        "attributes": json.loads(item.attributes) if isinstance(item.attributes, str) else (item.attributes or {}),
-        "style_tags": json.loads(item.style_tags) if isinstance(item.style_tags, str) else (item.style_tags or []),
-        "season": json.loads(item.season) if isinstance(item.season, str) else (item.season or []),
-        "formality_score": item.formality_score,
-        "warmth_score": item.warmth_score,
-        "image_url": item.image_url,
-        "brand": item.brand,
-        "times_worn": item.times_worn,
-        "last_worn_at": item.last_worn_at,
-        "created_at": item.created_at,
-    }
+Item = Annotated[WardrobeItem, Depends(find_item)]
 
 
-@router.post("/upload", response_model=WardrobeUploadResponse, status_code=status.HTTP_201_CREATED)
-async def upload_clothing_item(
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db),
-):
-    if file.content_type not in ALLOWED_TYPES:
-        raise HTTPException(status_code=415, detail="Use JPEG, PNG, or WebP.")
-
-    max_bytes = settings.max_upload_size_mb * 1024 * 1024
-    contents = await file.read()
-    if len(contents) > max_bytes:
-        raise HTTPException(status_code=413, detail="File too large.")
-
-    upload_dir = Path(settings.upload_dir)
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    file_ext = Path(file.filename or "image.jpg").suffix
-    save_name = f"{uuid.uuid4()}{file_ext}"
-    save_path = upload_dir / save_name
-
-    with open(save_path, "wb") as f:
-        f.write(contents)
-
+@router.post("/upload", response_model=WardrobeUploadResponse, status_code=201)
+def upload_item(file: UploadFile, db: Db, user_id: UserId):
+    """Add a garment from a photo. Its category, style and colors are detected."""
+    limit_mb = get_settings().max_upload_size_mb
+    data = file.file.read(limit_mb * 1024 * 1024 + 1)
+    if len(data) > limit_mb * 1024 * 1024:
+        raise HTTPException(413, f"Photo trop lourde ({limit_mb} Mo maximum).")
     try:
-        tag_result = fashion_tagger.tag_image(str(save_path))
-        colors = extract_colors(str(save_path))
-    except Exception as e:
-        os.remove(save_path)
-        raise HTTPException(status_code=500, detail=f"AI tagging failed: {str(e)}")
+        photo = read_photo(data)
+    except InvalidImage as error:
+        raise HTTPException(415, "Photo illisible. Utilise un JPG, PNG ou WebP.") from error
+    try:
+        tags = fashion_tagger.tag(photo)
+    except TaggerUnavailable as error:
+        raise HTTPException(
+            503, "Le modèle d'analyse n'a pas pu être chargé. Vérifie ta connexion et réessaie."
+        ) from error
 
-    user_id = get_current_user_id()
-    image_url = f"/uploads/{save_name}"
-
-    item = WardrobeItem(
-        user_id=user_id,
-        category=tag_result["category"],
-        subcategory=None,
-        colors=json.dumps(colors),
-        attributes=json.dumps(tag_result.get("attributes", {})),
-        style_tags=json.dumps(tag_result.get("style_tags", [])),
-        season=json.dumps(tag_result.get("season", [])),
-        formality_score=tag_result.get("formality_score", 0.5),
-        warmth_score=tag_result.get("warmth_score", 0.5),
-        image_url=image_url,
+    item = service.add_item(
+        db,
+        user_id,
+        category=tags.category,
+        colors=extract_colors(photo),
+        style_tags=tags.style_tags,
+        image_url=save_photo(photo),
     )
-    db.add(item)
-    db.commit()
-    db.refresh(item)
-
     return WardrobeUploadResponse(
-        item=WardrobeItemResponse.model_validate(item_to_dict(item)),
-        ai_confidence=round(tag_result.get("ai_confidence", 0.0), 3),
-        message=f"Detected: {item.category}",
+        item=WardrobeItemResponse.model_validate(item), confidence=round(tags.confidence, 3)
     )
 
 
 @router.get("", response_model=list[WardrobeItemResponse])
-def list_wardrobe(db: Session = Depends(get_db)):
-    user_id = get_current_user_id()
-    items = db.query(WardrobeItem).filter(
-        WardrobeItem.user_id == user_id,
-        WardrobeItem.is_active == True,
-    ).order_by(WardrobeItem.created_at.desc()).all()
-    return [WardrobeItemResponse.model_validate(item_to_dict(i)) for i in items]
+def list_wardrobe(db: Db, user_id: UserId):
+    return service.list_items(db, user_id)
+
+
+@router.get("/options", response_model=WardrobeOptions)
+def wardrobe_options():
+    """Categories, colors and style tags accepted by `PATCH /wardrobe/{item_id}`."""
+    return WardrobeOptions(
+        categories=list(CATEGORIES),
+        colors=[ColorOption(name=name, hex=value) for name, value in PALETTE.items()],
+        style_tags=STYLE_TAGS,
+    )
 
 
 @router.get("/{item_id}", response_model=WardrobeItemResponse)
-def get_item(item_id: str, db: Session = Depends(get_db)):
-    user_id = get_current_user_id()
-    item = db.query(WardrobeItem).filter(
-        WardrobeItem.id == item_id,
-        WardrobeItem.user_id == user_id,
-    ).first()
-    if not item:
-        raise HTTPException(status_code=404, detail="Item not found")
-    return WardrobeItemResponse.model_validate(item_to_dict(item))
+def read_item(item: Item):
+    return item
+
+
+@router.patch("/{item_id}", response_model=WardrobeItemResponse)
+def update_item(body: WardrobeItemUpdate, item: Item, db: Db):
+    """Correct an item. Changing the category also updates its warmth, formality and season."""
+    return service.update_item(db, item, body)
 
 
 @router.delete("/{item_id}", status_code=204)
-def delete_item(item_id: str, db: Session = Depends(get_db)):
-    user_id = get_current_user_id()
-    item = db.query(WardrobeItem).filter(
-        WardrobeItem.id == item_id,
-        WardrobeItem.user_id == user_id,
-    ).first()
-    if not item:
-        raise HTTPException(status_code=404, detail="Item not found")
-    item.is_active = False
-    db.commit()
+def delete_item(item: Item, db: Db):
+    service.remove_item(db, item)

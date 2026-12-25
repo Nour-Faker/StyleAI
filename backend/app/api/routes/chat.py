@@ -1,75 +1,36 @@
-"""
-Stylist chat route.
+from fastapi import APIRouter, HTTPException
 
-POST /chat   — send a message to the AI stylist, get a response
-"""
-
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from sqlalchemy.orm import Session
-
-from app.db.database import get_db
-from app.db.models import WardrobeItem
-from app.ai.stylist import chat_with_stylist
+from app.ai import stylist
+from app.api.deps import Db, UserId
+from app.schemas.chat import ChatRequest, ChatResponse
+from app.services.profile import get_city
+from app.services.wardrobe import list_items
 from app.services.weather import get_weather
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
-
-class ChatMessage(BaseModel):
-    message: str
-    history: list[dict] = []   # [{"role": "user", "content": "..."}, ...]
-
-
-class ChatResponse(BaseModel):
-    reply: str
-    history: list[dict]
+MAX_TURNS = 20
+EMPTY_WARDROBE = (
+    "Ta garde-robe est encore vide. Ajoute quelques vêtements en photo, et je te dirai quoi mettre."
+)
 
 
 @router.post("", response_model=ChatResponse)
-async def stylist_chat(body: ChatMessage, db: Session = Depends(get_db)):
-    """
-    Multi-turn chat with the AI stylist.
-
-    Send the full conversation history each time — the server is stateless.
-    The client maintains history and sends it back on each request.
-    """
-    user_id = "test-user"
-    # Load wardrobe summary
-    items = db.query(WardrobeItem).filter(
-        WardrobeItem.user_id == user_id,
-        WardrobeItem.is_active == True,
-    ).limit(30).all()
-
-    wardrobe_summary = [
-        {
-            "category": i.category,
-            "colors": i.colors or [],
-            "style_tags": i.style_tags or [],
-        }
-        for i in items
-    ]
-
-    # Get weather (use defaults if fetch fails)
+def chat(body: ChatRequest, db: Db, user_id: UserId):
+    """Ask the stylist. The server keeps no conversation: send `history` each time."""
+    wardrobe = list_items(db, user_id)
+    if not wardrobe:  # the model would invent clothes
+        return ChatResponse(reply=EMPTY_WARDROBE)
+    city = get_city(db, user_id)
     try:
-        weather = await get_weather(48.8566, 2.3522)
-        weather_dict = weather.model_dump()
-    except Exception:
-        weather_dict = {"temperature_c": 20, "condition": "cloudy"}
-
-    user_profile = {"style_archetype": "casual"}
-
-    reply = await chat_with_stylist(
-        user_profile=user_profile,
-        weather=weather_dict,
-        wardrobe_summary=wardrobe_summary,
-        conversation_history=body.history,
-        user_message=body.message,
-    )
-
-    updated_history = body.history + [
-        {"role": "user", "content": body.message},
-        {"role": "assistant", "content": reply},
-    ]
-
-    return ChatResponse(reply=reply, history=updated_history)
+        reply = stylist.chat(
+            message=body.message,
+            history=body.history[-MAX_TURNS:],
+            wardrobe=wardrobe,
+            weather=get_weather(city.latitude, city.longitude),
+        )
+    except stylist.StylistUnavailable as error:
+        raise HTTPException(
+            503, "Le styliste est indisponible. Vérifie qu'Ollama est lancé, puis réessaie."
+        ) from error
+    return ChatResponse(reply=reply)

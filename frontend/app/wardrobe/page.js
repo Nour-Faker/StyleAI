@@ -1,128 +1,110 @@
 'use client';
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import ItemEditor from '@/components/ItemEditor';
+import ItemPhoto from '@/components/ItemPhoto';
+import { getOptions, getWardrobe, uploadItem } from '@/lib/api';
+import { describe, label } from '@/lib/labels';
+
+const UNSURE_BELOW = 0.5;
 
 export default function WardrobePage() {
-  const router = useRouter();
-  const [items, setItems] = useState([]);
-  const [uploading, setUploading] = useState(false);
-  const [message, setMessage] = useState('');
+  const [items, setItems] = useState(null);
+  const [options, setOptions] = useState(null);
+  const [error, setError] = useState('');
+  const [progress, setProgress] = useState(null); // { done, total } while uploading
+  const [results, setResults] = useState([]);
+  const [editing, setEditing] = useState(null);
 
-  // Charger les vêtements au démarrage
   useEffect(() => {
-    fetchWardrobe();
+    Promise.all([getWardrobe(), getOptions()]).then(
+      ([wardrobe, choices]) => {
+        setItems(wardrobe);
+        setOptions(choices);
+      },
+      (e) => setError(e.message),
+    );
   }, []);
 
-  const fetchWardrobe = async () => {
-    try {
-      const res = await fetch('http://localhost:8000/wardrobe');
-      const data = await res.json();
-      setItems(data);
-    } catch (error) {
-      console.error('Erreur chargement garde-robe');
+  const upload = async (event) => {
+    const input = event.currentTarget;
+    const files = [...input.files];
+    setResults([]);
+    for (const [index, file] of files.entries()) {
+      setProgress({ done: index + 1, total: files.length });
+      try {
+        const { item, confidence } = await uploadItem(file);
+        setItems((current) => [item, ...current]);
+        const text = `Ajouté : ${describe(item)}.`;
+        setResults((r) => [...r, { text: confidence < UNSURE_BELOW ? `${text} Je ne suis pas sûr du type : vérifie-le.` : text }]);
+      } catch (e) {
+        setResults((r) => [...r, { text: `${file.name} : ${e.message}`, failed: true }]);
+      }
     }
+    setProgress(null);
+    input.value = ''; // so the same photo can be chosen again
   };
 
-  const uploadPhoto = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-
-    setUploading(true);
-    setMessage('');
-
-    const formData = new FormData();
-    formData.append('file', file);
-
-    try {
-      const res = await fetch('http://localhost:8000/wardrobe/upload', {
-        method: 'POST',
-        body: formData,
-      });
-      const data = await res.json();
-      setMessage(`✅ Vêtement ajouté avec succès !`);
-      fetchWardrobe();
-    } catch (error) {
-      setMessage('❌ Erreur lors de l\'upload');
-    } finally {
-      setUploading(false);
-    }
-  };
+  if (error) return <p role="alert" className="text-lg">{error}</p>;
 
   return (
-    <div className="min-h-screen bg-black text-white">
-
-      {/* Header */}
-      <div className="flex items-center gap-3 px-6 py-4 border-b border-zinc-800">
-        <button onClick={() => router.push('/')} className="text-zinc-400 hover:text-white">
-          ← Retour
-        </button>
-        <h1 className="font-semibold text-lg">
-          Ma Garde-<span className="text-purple-500">robe</span>
-        </h1>
-      </div>
-
-      <div className="max-w-3xl mx-auto px-4 py-8">
-
-        {/* Upload zone */}
-        <label className="block w-full border-2 border-dashed border-zinc-700 hover:border-purple-500 rounded-2xl p-10 text-center cursor-pointer transition-colors mb-6">
-          <input
-            type="file"
-            accept="image/*"
-            onChange={uploadPhoto}
-            className="hidden"
-          />
-          {uploading ? (
-            <div>
-              <div className="text-4xl mb-3">⏳</div>
-              <p className="text-zinc-400">Analyse en cours par l'IA...</p>
-            </div>
-          ) : (
-            <div>
-              <div className="text-4xl mb-3">📸</div>
-              <p className="text-white font-semibold">Clique pour uploader un vêtement</p>
-              <p className="text-zinc-500 text-sm mt-1">JPG, PNG ou WebP</p>
-            </div>
-          )}
+    <>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="title text-4xl sm:text-5xl">Garde-robe</h1>
+          <p className="mt-2 text-soft">
+            {items?.length ? `${items.length} vêtement${items.length > 1 ? 's' : ''}. Choisis-en un pour le corriger.` : 'Une photo par vêtement, sur fond uni si possible.'}
+          </p>
+        </div>
+        <label className={`btn btn-primary has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-pine ${progress ? 'pointer-events-none opacity-60' : 'cursor-pointer'}`}>
+          <input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={upload} disabled={!items || Boolean(progress)} className="sr-only" />
+          {progress ? `Analyse ${progress.done} sur ${progress.total}…` : 'Ajouter des photos'}
         </label>
-
-        {/* Message de confirmation */}
-        {message && (
-          <div className="bg-zinc-900 border border-zinc-700 rounded-xl px-4 py-3 mb-6 text-sm">
-            {message}
-          </div>
-        )}
-
-        {/* Liste des vêtements */}
-        {items.length === 0 ? (
-          <div className="text-center text-zinc-500 py-20">
-            <div className="text-5xl mb-4">👗</div>
-            <p>Ta garde-robe est vide</p>
-            <p className="text-sm mt-1">Upload ta première photo !</p>
-          </div>
-        ) : (
-          <div>
-            <h2 className="text-zinc-400 text-sm mb-4">{items.length} vêtement(s)</h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-              {items.map((item) => (
-                <div key={item.id} className="bg-zinc-900 rounded-2xl overflow-hidden border border-zinc-800">
-                  <img
-                    src={`http://localhost:8000${item.image_url}`}
-                    alt={item.category}
-                    className="w-full h-40 object-cover"
-                  />
-                  <div className="p-3">
-                    <p className="font-semibold text-sm capitalize">{item.category}</p>
-                    <p className="text-zinc-500 text-xs mt-1">
-                      {item.style_tags?.slice(0, 2).join(', ')}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
       </div>
-    </div>
+
+      <ul aria-live="polite" className="mt-4 grid gap-1">
+        {results.map((result, i) => (
+          <li key={i} className={result.failed ? 'text-alert' : 'text-pine'}>{result.text}</li>
+        ))}
+      </ul>
+
+      {items === null ? (
+        <p className="py-16 text-soft">Chargement…</p>
+      ) : items.length === 0 ? (
+        <div className="mt-8 max-w-xl rounded-lg border border-dashed border-soft p-8">
+          <p className="title text-xl">Ta garde-robe est vide</p>
+          <p className="mt-2 text-soft">
+            Ajoute au moins un haut, un bas et des chaussures : c’est ce qu’il faut pour une première tenue.
+          </p>
+        </div>
+      ) : (
+        <ul className="mt-6 grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 lg:grid-cols-4">
+          {items.map((item) => (
+            <li key={item.id}>
+              <button type="button" onClick={() => setEditing(item)} className="group block w-full text-left">
+                <ItemPhoto item={item} decorative className="aspect-square w-full rounded-lg group-hover:ring-2 group-hover:ring-ink" />
+                <span className="mt-2 block font-medium">{describe(item)}</span>
+                <span className="block text-sm text-soft">{item.style_tags.map(label).join(', ')}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {editing && (
+        <ItemEditor
+          item={editing}
+          options={options}
+          onClose={() => setEditing(null)}
+          onSaved={(saved) => {
+            setItems((current) => current.map((i) => (i.id === saved.id ? saved : i)));
+            setEditing(null);
+          }}
+          onDeleted={(deleted) => {
+            setItems((current) => current.filter((i) => i.id !== deleted.id));
+            setEditing(null);
+          }}
+        />
+      )}
+    </>
   );
 }

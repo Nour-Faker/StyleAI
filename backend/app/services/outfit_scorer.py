@@ -1,158 +1,150 @@
+"""Picks the best outfit from a wardrobe with explicit rules.
+
+An outfit is top + bottom + shoes, or a one-piece (dress, suit...) + shoes, plus a layer
+when it is cold or wet. Its score combines weather, occasion and color harmony, minus a
+penalty for clothes worn in the last few days.
 """
-Outfit scorer — picks the best outfit combination from a user's wardrobe
-given weather context, occasion, and basic color harmony rules.
 
-Phase 1: rule-based scoring (fast, no GPU needed).
-Phase 2: will be replaced by the learned ranking model.
-"""
+from datetime import datetime
+from itertools import combinations, product
+from typing import NamedTuple
 
-from __future__ import annotations
-import logging
-import random
-from itertools import product
+from app.ai.colors import harmony
+from app.core.catalog import role_of
+from app.db.models import WardrobeItem
+from app.schemas.weather import Weather
 
-from app.services.weather import weather_item_score, WeatherContext
-
-logger = logging.getLogger(__name__)
-
-# Occasion → required roles
-OCCASION_REQUIRED_ROLES = {
-    "casual":       ["top", "bottom", "footwear"],
-    "work":         ["top", "bottom", "footwear"],
-    "date":         ["top", "bottom", "footwear"],
-    "formal":       ["top", "bottom", "footwear"],
-    "sport":        ["top", "bottom", "footwear"],
-    "full_outfit":  ["full_outfit", "footwear"],   # dress / jumpsuit
+# Formality range that suits each occasion
+OCCASIONS = {
+    "casual": (0.0, 0.45),
+    "work": (0.4, 0.75),
+    "date": (0.35, 0.7),
+    "formal": (0.65, 1.0),
+    "sport": (0.0, 0.25),
 }
 
-# Occasion → ideal formality range
-OCCASION_FORMALITY = {
-    "casual":  (0.0, 0.45),
-    "work":    (0.4, 0.75),
-    "date":    (0.35, 0.7),
-    "formal":  (0.65, 1.0),
-    "sport":   (0.0, 0.25),
-}
+WEATHER_WEIGHT, OCCASION_WEIGHT, COLOR_WEIGHT = 0.40, 0.35, 0.25
+RECENT_WEAR_PENALTY = 0.30
+RECENT_WEAR_DAYS = 7
+LAYER_BELOW_C = 15
+RAIN_LIKELY_PCT = 50
 
-# Basic color harmony rules (hue compatibility on a 0-360 wheel)
-# Two colors are "harmonious" if their hue difference falls in these ranges
-HARMONY_RANGES = [
-    (0, 30),     # analogous
-    (150, 210),  # complementary ± 30
-    (350, 360),  # wrap-around analogous
-]
-
-NEUTRAL_COLORS = {"white", "black", "gray", "cream", "beige", "ivory",
-                  "charcoal", "silver", "tan", "camel"}
+# Keeps large wardrobes fast: only the best pieces of each role are combined
+MAX_PER_ROLE = 20
 
 
-def _colors_harmonious(colors_a: list[dict], colors_b: list[dict]) -> bool:
-    """True if the dominant colors of two items are compatible."""
-    # Neutrals match everything
-    def is_neutral(colors):
-        return any(c.get("name", "") in NEUTRAL_COLORS for c in colors)
-
-    if is_neutral(colors_a) or is_neutral(colors_b):
-        return True
-
-    # Simple: check if any pair of dominant colors are analogous/complementary
-    # (In Phase 2 this becomes a learned model)
-    return True   # permissive for now; add real hue math in Phase 2
+class Outfit(NamedTuple):
+    items: list[WardrobeItem]
+    score: float
 
 
-def _occasion_score(item: dict, occasion: str) -> float:
-    """How well an item's formality matches the occasion."""
-    lo, hi = OCCASION_FORMALITY.get(occasion, (0.0, 1.0))
-    formality = item.get("formality_score", 0.5)
-    if lo <= formality <= hi:
-        return 1.0
-    dist = min(abs(formality - lo), abs(formality - hi))
-    return max(0.0, 1.0 - dist * 2)
+def missing_pieces(wardrobe: list[WardrobeItem]) -> list[str]:
+    """Roles still needed before any outfit is possible."""
+    roles = {role_of(item.category) for item in wardrobe}
+    missing = [] if "full_outfit" in roles else [r for r in ("top", "bottom") if r not in roles]
+    if "footwear" not in roles:
+        missing.append("footwear")
+    return missing
 
 
-def score_outfit(items: list[dict], weather: WeatherContext, occasion: str) -> float:
+def pick_outfit(
+    wardrobe: list[WardrobeItem],
+    weather: Weather | None,
+    occasion: str,
+    now: datetime,
+    excluded: set[frozenset[str]] = frozenset(),
+) -> Outfit | None:
+    """Best outfit whose item ids are not in `excluded`, or None if there is none left.
+
+    The optional layer is ignored when comparing with `excluded`: the same clothes with
+    another coat would not feel like a new outfit.
     """
-    Score an outfit (list of wardrobe item dicts).
-    Returns 0–1.
-    """
-    if not items:
-        return 0.0
 
-    # Weather score (average across items)
-    weather_scores = [weather_item_score(i, weather) for i in items]
-    weather_avg = sum(weather_scores) / len(weather_scores)
+    def fit(item: WardrobeItem) -> float:
+        return _item_score(item, weather, occasion, now)
 
-    # Occasion score (average across items)
-    occasion_scores = [_occasion_score(i, occasion) for i in items]
-    occasion_avg = sum(occasion_scores) / len(occasion_scores)
+    by_role: dict[str, list[WardrobeItem]] = {}
+    for item in wardrobe:
+        by_role.setdefault(role_of(item.category), []).append(item)
 
-    # Color harmony (all pairs)
-    harmony = 1.0
-    for i in range(len(items)):
-        for j in range(i + 1, len(items)):
-            if not _colors_harmonious(items[i].get("colors", []), items[j].get("colors", [])):
-                harmony *= 0.6
+    def best(role: str) -> list[WardrobeItem]:
+        items = by_role.get(role, [])
+        # Trimming would hide valid combinations once some have been skipped
+        return items if excluded else sorted(items, key=fit, reverse=True)[:MAX_PER_ROLE]
 
-    # Combine
-    score = (
-        weather_avg * 0.45
-        + occasion_avg * 0.35
-        + harmony * 0.20
-    )
-    return round(score, 4)
-
-
-def pick_best_outfit(
-    wardrobe_items: list[dict],
-    weather: WeatherContext,
-    occasion: str = "casual",
-    top_n: int = 3,
-) -> list[list[dict]]:
-    """
-    Given all wardrobe items, return the top_n best outfit combinations.
-
-    Each item dict must have: id, category, role, colors, formality_score,
-    warmth_score, image_url, attributes.
-    """
-    # Group by role
-    by_role: dict[str, list[dict]] = {}
-    for item in wardrobe_items:
-        role = item.get("role", "other")
-        by_role.setdefault(role, []).append(item)
-
-    # Check for full_outfit (dress/jumpsuit) first
-    full_outfits = by_role.get("full_outfit", [])
-    footwear = by_role.get("footwear", [{"id": "none", "role": "footwear",
-                                           "category": "barefoot", "colors": [],
-                                           "formality_score": 0.3, "warmth_score": 0.1,
-                                           "image_url": "", "attributes": {}}])
-
-    tops = by_role.get("top", [])
-    bottoms = by_role.get("bottom", [])
-
-    candidates: list[tuple[float, list[dict]]] = []
-
-    # Option A: top + bottom + shoes
-    if tops and bottoms:
-        combos = list(product(tops, bottoms, footwear))
-        # Sample if too many
-        if len(combos) > 200:
-            combos = random.sample(combos, 200)
-        for combo in combos:
-            outfit = list(combo)
-            sc = score_outfit(outfit, weather, occasion)
-            candidates.append((sc, outfit))
-
-    # Option B: full outfit + shoes
-    for fo in full_outfits:
-        for shoe in footwear:
-            outfit = [fo, shoe]
-            sc = score_outfit(outfit, weather, occasion)
-            candidates.append((sc, outfit))
-
+    candidates = [
+        *product(best("top"), best("bottom"), best("footwear")),
+        *product(best("full_outfit"), best("footwear")),
+    ]
+    candidates = [c for c in candidates if frozenset(i.id for i in c) not in excluded]
     if not candidates:
-        logger.warning("No outfit candidates found — wardrobe may be empty")
-        return []
+        return None
 
-    candidates.sort(key=lambda x: x[0], reverse=True)
-    return [outfit for _, outfit in candidates[:top_n]]
+    def score(items: tuple[WardrobeItem, ...]) -> float:
+        pairs = list(combinations([_main_color(i) for i in items], 2))
+        colors = sum(harmony(a, b) for a, b in pairs) / len(pairs)
+        return sum(fit(i) for i in items) / len(items) + COLOR_WEIGHT * colors
+
+    chosen = max(candidates, key=score)
+    layers = by_role.get("outerwear", [])
+    if layers and _needs_layer(weather):
+        chosen = max(((*chosen, layer) for layer in layers), key=score)
+    return Outfit(list(chosen), round(max(score(chosen), 0.0), 3))
+
+
+def core_ids(items: list[WardrobeItem]) -> frozenset[str]:
+    """Ids that identify an outfit, leaving out the optional layer."""
+    return frozenset(i.id for i in items if role_of(i.category) != "outerwear")
+
+
+def _main_color(item: WardrobeItem) -> dict | None:
+    return item.colors[0] if item.colors else None
+
+
+def _needs_layer(weather: Weather | None) -> bool:
+    return weather is not None and (
+        weather.feels_like_c < LAYER_BELOW_C or weather.rain_probability_pct > RAIN_LIKELY_PCT
+    )
+
+
+def _item_score(item: WardrobeItem, weather: Weather | None, occasion: str, now: datetime) -> float:
+    return (
+        WEATHER_WEIGHT * _weather_fit(item, weather)
+        + OCCASION_WEIGHT * _occasion_fit(item, occasion)
+        - RECENT_WEAR_PENALTY * _recently_worn(item, now)
+    )
+
+
+def _weather_fit(item: WardrobeItem, weather: Weather | None) -> float:
+    if weather is None:
+        return 1.0
+    warmth = 0.5 if item.warmth_score is None else item.warmth_score
+    temperature = weather.feels_like_c
+    if temperature < 5:
+        fit = warmth
+    elif temperature < 15:
+        fit = 0.4 + 0.6 * warmth
+    elif temperature < 22:
+        fit = 1.0
+    elif temperature < 28:
+        fit = 1.0 - 0.4 * warmth
+    else:
+        fit = 1.0 - 0.7 * warmth
+    if item.category == "sandals" and weather.rain_probability_pct > RAIN_LIKELY_PCT:
+        fit *= 0.3
+    return fit
+
+
+def _occasion_fit(item: WardrobeItem, occasion: str) -> float:
+    low, high = OCCASIONS[occasion]
+    formality = 0.5 if item.formality_score is None else item.formality_score
+    distance = max(low - formality, formality - high, 0.0)
+    return max(0.0, 1.0 - 2 * distance)
+
+
+def _recently_worn(item: WardrobeItem, now: datetime) -> float:
+    """1 if just worn, fading to 0 after a week. Shoes and layers are fine to repeat."""
+    if item.last_worn_at is None or role_of(item.category) in ("footwear", "outerwear"):
+        return 0.0
+    days = (now - item.last_worn_at).total_seconds() / 86400
+    return min(1.0, max(0.0, 1 - days / RECENT_WEAR_DAYS))

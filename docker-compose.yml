@@ -1,0 +1,21 @@
+# Optional: StyleAI uses SQLite by default. Start this only if you prefer Postgres.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: styleai-postgres
+    environment:
+      POSTGRES_USER: styleai
+      POSTGRES_PASSWORD: styleai
+      POSTGRES_DB: styleai
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U styleai"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:

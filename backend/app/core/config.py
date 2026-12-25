@@ -1,36 +1,27 @@
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    """App settings, read from environment variables or `.env`."""
 
-    # Database
-    database_url: str = "postgresql://styleai:styleai@localhost:5432/styleai"
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    # Qdrant
-    qdrant_host: str = "localhost"
-    qdrant_port: int = 6333
-    qdrant_collection: str = "wardrobe_items"
+    database_url: str = "sqlite:///./styleai.db"
 
-    # Anthropic
-    anthropic_api_key: str = ""
+    ollama_url: str = "http://localhost:11434"
+    ollama_model: str = "ministral-3:3b"
 
-    # HuggingFace
-    hf_token: str = ""
-
-    # App
-    app_env: str = "development"
-    secret_key: str = "change-this-in-production"
     upload_dir: str = "./uploads"
     max_upload_size_mb: int = 10
-
-    # Weather
     weather_cache_ttl_seconds: int = 1800
+    cors_origins: list[str] = ["http://localhost:3000"]
 
-    @property
-    def is_dev(self) -> bool:
-        return self.app_env == "development"
+    # Used until the user picks a city
+    default_city: str = "Paris"
+    default_latitude: float = 48.8566
+    default_longitude: float = 2.3522
 
 
 @lru_cache

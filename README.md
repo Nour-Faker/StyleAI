@@ -1,228 +1,175 @@
-# 🎨 StyleAI — AI Personal Stylist
+# StyleAI
 
-> An AI-powered fashion assistant built with FastAPI + FashionCLIP + Claude + Next.js  
-> Built in Tunisia 🇹🇳 — A fashion marketplace for the future
+Your wardrobe, today's weather, one outfit.
 
----
+Photograph your clothes and StyleAI recognizes each piece. Every day it picks an outfit that suits
+the weather and the occasion, and explains why it works. The interface is in French.
 
-## 📁 Project Structure
+The AI is free and runs on your own computer: no API key, no account.
 
-```
-styleai/
-├── backend/          ← Python API (FastAPI + AI)
-│   ├── app/
-│   │   ├── ai/           ← FashionCLIP + Claude stylist
-│   │   ├── api/          ← API routes (wardrobe, chat, recommendations)
-│   │   ├── db/           ← Database models + connection
-│   │   ├── schemas/      ← Data validation
-│   │   ├── services/     ← Weather, Qdrant
-│   │   └── main.py       ← App entry point
-│   ├── migrations/       ← Database migrations
-│   ├── tests/            ← Backend tests
-│   ├── pyproject.toml    ← Python dependencies
-│   └── .env.example      ← Environment variables template
-└── frontend/         ← Next.js app (React + Tailwind)
-    ├── app/
-    │   ├── page.js       ← Home page
-    │   ├── chat/         ← AI stylist chat
-    │   └── wardrobe/     ← Upload + view clothes
-    └── package.json
-```
+![Today's outfit](docs/images/today.png)
 
----
+| Wardrobe | Stylist |
+|---|---|
+| ![Wardrobe](docs/images/wardrobe.png) | ![Stylist chat](docs/images/chat.png) |
 
-## ⚙️ Requirements
+*Screenshots use the bundled demo clothes and sample stylist text.*
 
-| Tool | Version | Download |
-|------|---------|----------|
-| Python | 3.14+ | [python.org](https://python.org) |
-| Node.js | 24+ | [nodejs.org](https://nodejs.org) |
-| Git | any | [git-scm.com](https://git-scm.com) |
+## Features
 
----
+- **Outfit of the day** for five occasions. Like it, wear it, or ask for another one. Clothes you
+  wore this week come up less often.
+- **Automatic tagging** of type, style and colors from a photo. The model runs on your computer.
+- **Easy corrections** when a tag is wrong.
+- **Stylist chat** that knows your wardrobe and the weather in your city.
+- **Private**: your photos, wardrobe and conversations stay on your computer.
 
-## 🚀 Installation & Setup
+## Getting started
 
-### 1. Clone the project
-```powershell
-git clone https://github.com/Fnour790/styleai.git
+You need [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org) 20.9 or later, and
+[Ollama](https://ollama.com/download).
+
+**1. Get the project**
+
+```bash
+git clone https://github.com/Nour-Faker/styleai.git
 cd styleai
 ```
 
-### 2. Backend Setup
-```powershell
+**2. Stylist model** (about 3 GB), with Ollama running:
+
+```bash
+ollama pull ministral-3:3b
+```
+
+Without it you still get outfits, just no explanations or chat.
+
+**3. Backend**
+
+```bash
 cd backend
-pip install uv
-python -m uv sync
+uv sync
+cp .env.example .env
+uv run alembic upgrade head     # creates the database
+uv run uvicorn app.main:app --reload
 ```
 
-### 3. Configure Environment Variables
-```powershell
-copy .env.example .env
-notepad .env
-```
+**4. Frontend**, in a second terminal, from the project folder:
 
-Fill in your `.env` file:
-```
-DATABASE_URL=sqlite:///./styleai.db
-ANTHROPIC_API_KEY=your-anthropic-api-key-here
-QDRANT_HOST=localhost
-QDRANT_PORT=6333
-QDRANT_COLLECTION=wardrobe_items
-APP_ENV=development
-SECRET_KEY=your-secret-key-here
-UPLOAD_DIR=./uploads
-MAX_UPLOAD_SIZE_MB=10
-WEATHER_CACHE_TTL_SECONDS=1800
-```
-
-> Get your Anthropic API key from [console.anthropic.com](https://console.anthropic.com)
-
-### 4. Frontend Setup
-```powershell
-cd ../frontend
-npm install
-```
-
----
-
-## ▶️ Running the App
-
-You need **2 terminals open at the same time**.
-
-### Terminal 1 — Backend
-```powershell
-cd backend
-.venv\Scripts\Activate.ps1
-python -m uvicorn app.main:app --reload
-```
-
-Wait until you see:
-```
-FashionCLIP loaded ✓
-StyleAI ready ✓
-Application startup complete.
-```
-
-### Terminal 2 — Frontend
-```powershell
+```bash
 cd frontend
+npm install
 npm run dev
 ```
 
-Wait until you see:
-```
-Ready on http://localhost:3000
-```
+These commands work in PowerShell, macOS and Linux terminals.
 
----
+Open <http://localhost:3000>. The recognition model (about 600 MB) downloads the first time the
+backend starts; uploads wait for it.
 
-## 🌐 Open in Browser
+### Try it without your own photos
 
-| Page | URL |
-|------|-----|
-| 🏠 Home | http://localhost:3000 |
-| 👗 Wardrobe | http://localhost:3000/wardrobe |
-| 💬 AI Chat | http://localhost:3000/chat |
-| 📖 API Docs | http://localhost:8000/docs |
+Before starting the backend, fill the empty wardrobe with demo clothes (from `backend/`):
 
----
-
-## 🤖 Features
-
-### 👗 Wardrobe
-- Upload photos of your clothes
-- AI automatically detects: category, colors, style tags, season
-- Powered by **FashionCLIP** (patrickjohncyh/fashion-clip)
-
-### 💬 AI Stylist Chat
-- Chat with your personal AI stylist
-- Get outfit recommendations based on your wardrobe
-- Powered by **Claude Haiku** (Anthropic)
-
-### 🌤️ Weather-aware
-- Outfit suggestions adapted to today's weather
-- Uses Open-Meteo (free, no API key needed)
-
----
-
-## 🔧 Troubleshooting
-
-### PowerShell blocks .venv activation
-```powershell
-Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+```bash
+uv run python -m scripts.seed_demo
 ```
 
-### Backend can't find modules
-Make sure you activated the virtual environment first:
-```powershell
-.venv\Scripts\Activate.ps1
+It refuses to run if the wardrobe already has clothes. To keep demo clothes separate from yours, set
+another `DATABASE_URL` and `UPLOAD_DIR` in `.env` before creating the database.
+
+## Configuration
+
+Settings come from `backend/.env`; [.env.example](backend/.env.example) lists them all. The main ones:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OLLAMA_MODEL` | `ministral-3:3b` | Model for explanations and chat; any Ollama chat model works |
+| `OLLAMA_URL` | `http://localhost:11434` | Where Ollama runs |
+| `DATABASE_URL` | `sqlite:///./styleai.db` | SQLite, or Postgres through `docker compose up -d` |
+| `CORS_ORIGINS` | `["http://localhost:3000"]` | Addresses the web app may be served from |
+
+If the API is not on `http://localhost:8000`, set `NEXT_PUBLIC_API_URL` in `frontend/.env.local`.
+
+## API
+
+Interactive documentation is at <http://localhost:8000/docs> while the backend runs.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/recommendations/today?occasion=work` | Today's outfit |
+| `POST` | `/recommendations/{id}/feedback` | `like`, `skip` or `worn_today` |
+| `GET` | `/recommendations/history` | Liked and worn outfits |
+| `GET` | `/wardrobe` | All clothes |
+| `POST` | `/wardrobe/upload` | Add a garment from a photo |
+| `GET` | `/wardrobe/options` | Values accepted for corrections |
+| `GET` `PATCH` `DELETE` | `/wardrobe/{id}` | Read, correct or remove a garment |
+| `GET` `PUT` | `/profile` | City and its weather |
+| `POST` | `/chat` | Ask the stylist |
+| `GET` | `/health` | Server status |
+
+## Project structure
+
 ```
-You should see `(styleai-backend)` at the start of your terminal line.
-
-### Frontend can't connect to backend
-Make sure the backend is running on port 8000 before starting the frontend.
-
-### FashionCLIP takes too long to load
-First load downloads ~600MB model — this is normal! After first load it's instant.
-
-### Chat says "trouble connecting"
-- Check your `ANTHROPIC_API_KEY` in `.env`
-- Make sure you have credits on [console.anthropic.com](https://console.anthropic.com)
-- Restart the backend after updating `.env`
-
----
-
-## 🗄️ Database
-
-The app uses **SQLite** (no installation needed). The database file `styleai.db` is created automatically on first run.
-
-To reset the database:
-```powershell
-python -c "from app.db.database import engine; from app.db import models; models.Base.metadata.drop_all(engine); models.Base.metadata.create_all(engine); print('DB reset!')"
+backend/
+  app/
+    api/routes/      HTTP endpoints
+    services/        Outfit scoring, recommendations, wardrobe, weather, images
+    ai/              Garment recognition, colors, stylist
+    core/            Settings, clothing catalog, French names
+    db/              Database models and session
+    schemas/         Request and response formats
+  migrations/        Database migrations
+  scripts/           Demo data, re-tagging
+  tests/             Backend tests
+frontend/            Next.js web app
+  app/               Pages: today, wardrobe, chat
+  components/        Interface pieces
+  lib/               API client and French labels
+docs/                How it works, and why
 ```
 
----
+- [docs/architecture.md](docs/architecture.md): how each part works, how outfits are chosen, and the
+  design decisions.
+- [docs/tools.md](docs/tools.md): every tool, why it was chosen, and what else was considered.
 
-## 📦 Tech Stack
+## Development
 
-| Layer | Technology |
-|-------|-----------|
-| Backend | FastAPI (Python) |
-| AI Vision | FashionCLIP |
-| AI Chat | Claude Haiku (Anthropic) |
-| Database | SQLite + SQLAlchemy |
-| Frontend | Next.js 15 + React |
-| Styling | Tailwind CSS |
-| Package Manager | uv (Python), npm (JS) |
+```bash
+# in backend/
+uv run pytest                                  # no network or Ollama needed
+uv run ruff check . && uv run ruff format .
 
----
+# in frontend/
+npm run lint && npm run build
+```
 
-## 🚀 Deployment (Coming Soon)
+`make` has shortcuts for all of these. After changing the detection code, run
+`uv run python -m scripts.retag` in `backend/` to analyze existing photos again; it replaces manual corrections.
 
-| Service | Platform |
-|---------|----------|
-| Backend | Railway |
-| Frontend | Vercel |
+## Troubleshooting
 
----
+| Problem | Fix |
+|---|---|
+| The first photo upload takes minutes | The recognition model (about 600 MB) is downloading. This happens once. |
+| "Le styliste est indisponible", or no explanation | Check that Ollama is running and that `ollama list` shows `ministral-3:3b`. |
+| The page can't reach the server | Start the backend first. It must be on port 8000, or set `NEXT_PUBLIC_API_URL`. |
+| `no such table` | Run `uv run alembic upgrade head` in `backend/`. |
 
-## 🔐 Security
+## Limits
 
-- Never commit your `.env` file to GitHub
-- Never share your API keys publicly
-- The `.gitignore` already excludes `.env`
+- **One user, no login.** Anyone who can reach the API can see and change the wardrobe, so keep it on
+  your own computer. `get_current_user_id` in `backend/app/api/deps.py` is where accounts would plug in.
+- **Recognition makes mistakes.** In a check on about 1,800 photos it named the right type for roughly
+  3 in 4. Busy backgrounds and several clothes in one photo make it harder.
+- **The stylist is a small model.** It is less subtle than large online ones and can make mistakes.
+- **What leaves your computer:** only your city, sent to Open-Meteo for the weather.
 
----
+## Author
 
-## 👩‍💻 Author
+**Nour Faker**, CS student, Tunisia 🇹🇳. Built as a learning project to explore AI and full-stack web
+development.
 
-**Nour Faker** — CS Student, Tunisia 🇹🇳
+## License
 
-Built as a learning project to explore AI + full-stack web development.
-
----
-
-## 📄 License
-
-MIT License — free to use and modify.
+MIT: free to use and modify.

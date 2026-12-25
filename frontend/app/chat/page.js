@@ -1,106 +1,90 @@
 'use client';
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
+import { sendChat } from '@/lib/api';
+
+const IDEAS = [
+  'Je mets quoi pour un entretien demain ?',
+  'Avec quoi porter mon jean ?',
+  'Que manque-t-il à ma garde-robe ?',
+];
 
 export default function ChatPage() {
-  const router = useRouter();
-  const [messages, setMessages] = useState([
-    {
-      role: 'assistant',
-      content: 'Salut ! Je suis ton styliste personnel AI 👗 Dis-moi ce que tu cherches aujourd\'hui !'
-    }
-  ]);
+  const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState('');
+  const end = useRef(null);
 
-  const sendMessage = async () => {
-    if (!input.trim()) return;
+  useEffect(() => {
+    if (messages.length) end.current.scrollIntoView({ block: 'end' });
+  }, [messages, waiting, error]);
 
-    const userMessage = { role: 'user', content: input };
-    const newMessages = [...messages, userMessage];
-    setMessages(newMessages);
+  const send = async (text) => {
+    const message = text.trim();
+    if (!message || waiting) return;
+    setMessages([...messages, { role: 'user', content: message }]);
     setInput('');
-    setLoading(true);
-
+    setError('');
+    setWaiting(true);
     try {
-      const response = await fetch('http://localhost:8000/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: input,
-          history: messages.filter(m => m.role !== 'assistant' || messages.indexOf(m) > 0),
-        }),
-      });
-
-      const data = await response.json();
-      setMessages([...newMessages, { role: 'assistant', content: data.reply }]);
-    } catch (error) {
-      setMessages([...newMessages, { 
-        role: 'assistant', 
-        content: 'Désolé, je ne peux pas me connecter au serveur. Vérifie que le backend tourne !' 
-      }]);
+      const { reply } = await sendChat(message, messages.slice(-20));
+      setMessages((current) => [...current, { role: 'assistant', content: reply }]);
+    } catch (e) {
+      // Put the question back so it can be sent again
+      setMessages(messages);
+      setInput(message);
+      setError(e.message);
     } finally {
-      setLoading(false);
+      setWaiting(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-black text-white flex flex-col">
-      
-      {/* Header */}
-      <div className="flex items-center gap-3 px-6 py-4 border-b border-zinc-800">
-        <button onClick={() => router.push('/')} className="text-zinc-400 hover:text-white">
-          ← Retour
-        </button>
-        <h1 className="font-semibold text-lg">
-          Style<span className="text-purple-500">AI</span> Chat
-        </h1>
-      </div>
+    <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
+      <h1 className="title text-4xl sm:text-5xl">Styliste</h1>
+      <p className="mt-2 text-soft">Il connaît ta garde-robe et la météo du jour.</p>
 
-      {/* Messages */}
-      <div className="flex-1 overflow-y-auto px-4 py-6 space-y-4 max-w-2xl w-full mx-auto">
-        {messages.map((msg, i) => (
-          <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div className={`max-w-xs sm:max-w-md px-4 py-3 rounded-2xl text-sm leading-relaxed ${
-              msg.role === 'user'
-                ? 'bg-purple-600 text-white'
-                : 'bg-zinc-900 text-zinc-100 border border-zinc-800'
-            }`}>
-              {msg.content}
-            </div>
-          </div>
-        ))}
-
-        {loading && (
-          <div className="flex justify-start">
-            <div className="bg-zinc-900 border border-zinc-800 px-4 py-3 rounded-2xl text-zinc-400 text-sm">
-              En train de réfléchir...
-            </div>
-          </div>
+      <div className="flex-1 py-8" aria-live="polite">
+        {messages.length === 0 && !waiting && (
+          <ul className="grid justify-items-start gap-2">
+            {IDEAS.map((idea) => (
+              <li key={idea}>
+                <button className="btn text-left" onClick={() => send(idea)}>{idea}</button>
+              </li>
+            ))}
+          </ul>
         )}
+        <ol className="grid gap-5">
+          {messages.map((message, i) => (
+            <li
+              key={i}
+              className={
+                message.role === 'user'
+                  ? 'max-w-[85%] justify-self-end rounded-lg bg-ink px-4 py-2.5 text-white'
+                  : 'max-w-prose text-lg leading-relaxed whitespace-pre-line'
+              }
+            >
+              <span className="sr-only">{message.role === 'user' ? 'Toi : ' : 'Styliste : '}</span>
+              {message.content}
+            </li>
+          ))}
+        </ol>
+        {waiting && <p className="mt-5 text-soft">Je regarde ta garde-robe…</p>}
+        {error && <p role="alert" className="mt-5 text-alert">{error}</p>}
+        <div ref={end} className="scroll-mb-28" />
       </div>
 
-      {/* Input */}
-      <div className="px-4 py-4 border-t border-zinc-800">
-        <div className="flex gap-3 max-w-2xl mx-auto">
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && sendMessage()}
-            placeholder="Demande un conseil style..."
-            className="flex-1 bg-zinc-900 border border-zinc-700 rounded-full px-5 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500"
-          />
-          <button
-            onClick={sendMessage}
-            disabled={loading}
-            className="bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-semibold px-6 py-3 rounded-full transition-colors"
-          >
-            Envoyer
-          </button>
-        </div>
-      </div>
-
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          send(input);
+        }}
+        className="sticky bottom-0 flex gap-2 border-t border-line bg-paper py-4"
+      >
+        <label htmlFor="message" className="sr-only">Ta question</label>
+        <input id="message" value={input} onChange={(e) => setInput(e.target.value)} maxLength={2000} autoComplete="off" placeholder="Demande un conseil" className="field flex-1" />
+        <button className="btn btn-primary" disabled={waiting || !input.trim()}>Envoyer</button>
+      </form>
     </div>
   );
 }
